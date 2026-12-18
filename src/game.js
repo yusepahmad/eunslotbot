@@ -15,8 +15,8 @@ export function parseCoinAmount(raw) {
 }
 
 /**
- * Telegram hanya memberi nilai dadu 1-64. Hanya empat nilai jackpot yang
- * dikenali; sisanya dianggap kalah.
+ * Memetakan nilai dadu Telegram ke pengali hadiah.
+ * Mendukung semua game Telegram (slot 1-64, bowling/dart/dadu 1-6, bola/basket 1-5).
  */
 export function getOutcome(diceValue, payoutTable = PAYOUT_TABLE) {
   const entry = Number.isInteger(diceValue) ? payoutTable[diceValue] : undefined;
@@ -24,15 +24,26 @@ export function getOutcome(diceValue, payoutTable = PAYOUT_TABLE) {
   return { multiplier: entry.multiplier, label: entry.label };
 }
 
+/**
+ * Menghitung hadiah (sudah termasuk modal). Mendukung pengali desimal (misal 1.5, 2.2)
+ * dengan pembulatan ke bawah yang stabil terhadap floating-point error (e.g. 100 * 2.2 = 220).
+ */
 export function calculatePayout(bet, multiplier) {
   if (!Number.isSafeInteger(bet) || bet < 0) {
     throw new Error('Taruhan tidak valid');
   }
-  if (!Number.isSafeInteger(multiplier) || multiplier < 0) {
+  if (typeof multiplier !== 'number' || !Number.isFinite(multiplier) || multiplier < 0) {
     throw new Error('Pengali tidak valid');
   }
 
-  const payout = bet * multiplier;
+  // Skala 1000 menghindari artefak biner seperti 100 * 2.2 = 220.00000000000003
+  // atau 300 * 1.1 = 330.00000000000006, lalu dibulatkan ke bawah.
+  const scaledMultiplier = Math.round(multiplier * 1000);
+  const raw = bet * scaledMultiplier;
+  if (!Number.isSafeInteger(raw)) {
+    throw new Error('Hadiah terlalu besar');
+  }
+  const payout = Math.floor(raw / 1000);
   if (!Number.isSafeInteger(payout)) {
     throw new Error('Hadiah terlalu besar');
   }
@@ -40,7 +51,7 @@ export function calculatePayout(bet, multiplier) {
 }
 
 /**
- * Menghitung hasil satu spin tanpa menyentuh database.
+ * Menghitung hasil satu ronde game tanpa menyentuh database.
  * payout sudah termasuk modal, delta = payout - taruhan.
  */
 export function resolveSpin({ balance, bet, diceValue, payoutTable = PAYOUT_TABLE }) {

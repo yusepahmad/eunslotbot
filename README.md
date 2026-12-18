@@ -1,6 +1,6 @@
-# Bot Slot Uang Bohongan 🎰
+# Bot Game Koin Bohongan 🎰🎳🎯⚽🏀🎲
 
-Bot Telegram untuk teman-teman: saldo berupa **koin bohongan**, bukan uang asli. Pemain cukup mengirim emote slot 🎰 ke chat; bot membaca hasilnya, memotong taruhan, dan menambah saldo kalau menang.
+Bot Telegram untuk main bareng teman-teman dengan **koin bohongan**, bukan uang asli. Mendukung **6 game emoji animasi Telegram**: Slot, Bowling, Dart, Sepak Bola, Basket, dan Dadu — lengkap dengan sistem taruhan per game dan fitur **top-up berhutang ke bandar (bot)**.
 
 ## Kebutuhan
 
@@ -21,24 +21,20 @@ npm start
 
 Semua perintah bot memakai long polling, jadi tidak perlu server publik. Hanya boleh ada satu bot yang berjalan dengan token yang sama.
 
-## Tes pertama: private chat
+## 6 Game & Tabel Hadiah
 
-1. Kirim `/start` → saldo awal muncul.
-2. `/saldo`, `/taruhan 100`, `/taruhan 1.000` (titik ribuan boleh).
-3. Kirim emote 🎰 beberapa kali → saldo berkurang saat kalah, bertambah saat menang.
-4. Set taruhan lebih besar dari saldo, lalu kirim 🎰 → saldo tidak berubah dan bot memberi peringatan.
-5. Sebagai admin: `/isi @username 5000` sebelum orangnya pernah chat bot → saldo itu masuk sekali saat dia pertama kali memakai bot.
+Makin mudah menang, pengali hadiahnya lebih kecil dan batas taruhan default-nya berbeda. Semua pengali **sudah termasuk modal**. Pengaturan ada di `DEFAULT_GAMES` pada `src/config.js`.
 
-## Tes di grup
+| Game | Emoji | Command Sticker | Default / Batas Taruhan | Kondisi Menang & Pengali |
+|---|---|---|---|---|
+| **Slot** | 🎰 | `/play_slot` | `100` (`10–5.000`) | `64` (7️⃣7️⃣7️⃣) `30x`, `1` (BAR) `15x`, `22` (🍇) `8x`, `43` (🍋) `5x` |
+| **Bowling** | 🎳 | `/play_bowling` | `200` (`50–10.000`) | `6` (Strike) `3.5x`, `5` (Nyaris Strike) `1.5x` |
+| **Dart** | 🎯 | `/play_dart` | `200` (`50–10.000`) | `6` (Bullseye) `3.5x`, `5` (Ring Dalam) `1.5x` |
+| **Sepak Bola** | ⚽ | `/play_bola` | `500` (`100–20.000`) | `5` (Gol Pojok) `2.2x`, `4` (Gol) `1.8x` |
+| **Basket** | 🏀 | `/play_basket` | `500` (`100–20.000`) | `5` (Swish) `2.2x`, `4` (Masuk Ring) `1.8x` |
+| **Dadu** | 🎲 | `/play_dadu` | `500` (`100–20.000`) | `6` `2.5x`, `5` `1.5x`, `4` `1x` *(balik modal)* |
 
-Agar bot bisa melihat emote 🎰 yang dikirim user di grup, bot harus bisa membaca pesan biasa:
-
-1. Di @BotFather, kirim `/setprivacy`, pilih bot, lalu **Disable**.
-2. Keluarkan bot dari grup lalu masukkan lagi (atau jadikan admin grup) supaya pengaturan berlaku.
-3. Di grup, kirim `/id@NamaBot` untuk melihat ID grup, lalu isi `ALLOWED_GROUP_IDS` di `.env` (opsional tapi disarankan). Kosong berarti semua grup diizinkan.
-4. Jalankan ulang bot. Di grup, command bisa ditulis `/saldo@NamaBot` atau `/saldo`.
-
-Saldo bersifat global per user: sama di private chat dan di semua grup.
+> **Cara main:** langsung kirim emoji game ke chat, **atau** gunakan command `/play_<game>` (mendukung juga tanda hubung seperti `/play-bowling` atau taruhan 1 ronde seperti `/play_bola 1000`). Jika belum pernah mengatur taruhan, bot otomatis memakai taruhan default game tersebut.
 
 ## Command
 
@@ -46,36 +42,44 @@ Saldo bersifat global per user: sama di private chat dan di semua grup.
 
 | Command / aksi | Fungsi |
 |---|---|
-| `/start` | Daftar, dapat saldo awal, lihat cara main |
-| `/saldo` | Cek saldo dan taruhan saat ini |
-| `/taruhan [jumlah]` | Lihat atau ubah taruhan per spin |
-| Kirim emote 🎰 | Spin memakai taruhan tersimpan |
-| `/top` | 5 saldo tertinggi |
-| `/id` | Lihat ID Telegram kamu dan ID chat |
+| `/start` | Daftar, dapat modal awal (`10.000` koin, bukan hutang), lihat ringkasan cara main |
+| `/help` | Panduan lengkap cara bermain, atur taruhan, dan sistem hutang bandar |
+| `/game` | Daftar semua game, command `/play_*`, dan batas taruhan |
+| `/reward [game]` | Tabel hadiah & pengali semua game (atau detail 1 game, misal `/reward bola`) |
+| `/saldo` | Cek saldo, hutang ke bandar, posisi bersih, dan taruhan per game |
+| `/taruhan` | Lihat taruhan aktif semua game |
+| `/taruhan <game> <jumlah>` | Ubah taruhan untuk 1 game (contoh: `/taruhan bowling 500`) |
+| `/taruhan <jumlah>` | Ubah taruhan ke semua game yang rentangnya cocok |
+| `/play_<game> [jumlah]` | Main lewat sticker bot (contoh: `/play_bowling`, `/play-bola 1000`) |
+| Kirim emoji 🎰 🎳 🎯 ⚽ 🏀 🎲 | Main langsung memakai taruhan tersimpan / default |
+| `/topup <jumlah>` *(atau `/top-up`)* | Pinjam koin ke bandar (menambah saldo & total hutang) |
+| `/bayar <jumlah\|all>` | Bayar / cicil / lunasi hutang ke bandar pakai saldo |
+| `/hutang` | Cek total hutang kamu & total piutang bandar |
+| `/bandar` | Lihat daftar penghutang terbesar ke bandar |
+| `/winner` | Papan juara: saldo terbanyak & paling banyak menang |
+| `/loser` | Papan rungkad: hutang terbanyak & paling banyak kalah |
+| `/top` | 5 saldo tertinggi (beserta catatan hutang jika ada) |
+| `/topics` | Cek daftar mapping topic di grup forum |
+| `/id` | Lihat ID Telegram kamu, chat, dan topic ini |
 
 ### Admin (`ADMIN_IDS`)
 
 | Command | Fungsi |
 |---|---|
-| `/isi @username jumlah` | Set saldo ke jumlah tertentu (atau simpan klaim kalau belum pernah chat bot) |
-| `/tambah @username jumlah` | Tambah saldo |
+| `/settopic <role>` | Set role topic grup forum secara manual (`slot`, `bowling`, `dart`, `bola`, `basket`, `dadu`, `info`, `winner`, `loser`, `log`, `off`) |
+| `/isi @username jumlah` | Set saldo ke jumlah tertentu (bukan hutang; simpan klaim jika belum pernah chat bot) |
+| `/tambah @username jumlah` | Tambah saldo (bukan hutang) |
 | Reply pesan user dengan `/isi jumlah` atau `/tambah jumlah` | Alternatif tanpa username |
 
-`/isi` dan `/tambah` hanya untuk ID yang ada di `ADMIN_IDS`. Kalau target belum pernah chat bot dan hanya disebut lewat username, saldonya disimpan sebagai klaim pending sampai orang itu pertama kali memakai bot. Setelah user dikenal, lebih aman memakai reply karena username bisa berubah.
+## Aturan Grup Forum (Per Topic)
 
-## Hadiah
-
-Telegram hanya memberi nilai dadu 1–64; hanya empat kombinasi jackpot yang bisa dikenali. Pengali sudah termasuk modal. Pengaturan ada di `PAYOUT_TABLE` pada `src/config.js`.
-
-| Nilai dadu | Kombinasi | Pengali |
-|---|---|---|
-| 64 | 7️⃣7️⃣7️⃣ | 30x |
-| 1 | BAR BAR BAR | 15x |
-| 22 | 🍇🍇🍇 | 8x |
-| 43 | 🍋🍋🍋 | 5x |
-| lainnya | kalah | 0 |
-
-Rata-rata uang kembali sekitar 90,6% dari taruhan. Kalau saldo habis, admin bisa menambah lewat `/tambah`.
+Jika grup Telegram mengaktifkan fitur **Topics (Forum)**:
+- **`# General`**: khusus ngobrol (semua command & emoji game diabaikan diam-diam; bot hanya mengirim pengumuman menang/jackpot ke `# General`).
+- **Topic Game** (`SLOT`, `BALL`, `BASKET`, `DADU`, `BOWLING`, `DART`): hanya game di topic tersebut yang boleh dimainkan, ditambah command bantu (`/saldo`, `/taruhan`, `/topup`, `/bayar`, `/hutang`).
+- **`INFO & PENGUMUMAN`**: khusus command info (`/start`, `/help`, `/game`, `/reward`, `/saldo`, `/taruhan`, `/topup`, `/bayar`, `/hutang`, `/bandar`).
+- **`THE WINNERSS` & `THE LOSERSS`**: papan skor live otomatis (bot meng-edit 1 pesan secara otomatis saat ada aktivitas) serta command `/winner` dan `/loser`.
+- **`LOG - GACORR`**: log otomatis untuk setiap permainan, top-up hutang, bayar hutang, dan perubahan saldo admin.
+- Topic otomatis dikenali dari namanya saat ada pesan pertama, atau admin bisa mengatur manual lewat `/settopic <role>`.
 
 ## Konfigurasi `.env`
 
@@ -83,16 +87,21 @@ Rata-rata uang kembali sekitar 90,6% dari taruhan. Kalau saldo habis, admin bisa
 |---|---|---|
 | `KEY_BOT` | — | Token bot dari BotFather (wajib) |
 | `ADMIN_IDS` | kosong | ID Telegram admin, pisahkan dengan koma |
-| `DEFAULT_BALANCE` | `10000` | Saldo user baru |
-| `DEFAULT_BET` | `100` | Taruhan awal |
-| `MIN_BET` | `10` | Taruhan minimum |
-| `MAX_BET` | `5000` | Taruhan maksimum |
+| `DEFAULT_BALANCE` | `10000` | Modal awal user baru (bukan hutang) |
+| `DEFAULT_BET` | `100` | Taruhan awal game Slot |
+| `MIN_BET` | `10` | Taruhan minimum game Slot |
+| `MAX_BET` | `5000` | Taruhan maksimum game Slot |
+| `MIN_TOPUP` | `100` | Minimal top-up hutang per transaksi |
+| `MAX_TOPUP` | `1000000` | Maksimal top-up hutang per transaksi |
+| `REPLY_DELAY_MS` | `3000` | Jeda sebelum bot balas hasil game (biar animasi selesai dulu) |
+| `BOARD_UPDATE_MS` | `3000` | Jeda gabung update papan skor live `THE WINNERSS` & `THE LOSERSS` |
+| `GENERAL_ANNOUNCE_MODE` | `wins` | Pengumuman ke `# General`: `wins` (semua menang) atau `jackpot` (hasil tertinggi saja) |
 | `ALLOWED_GROUP_IDS` | kosong | ID grup yang diizinkan (kosong = semua grup) |
 | `DB_PATH` | `data/bot.sqlite` | Lokasi database SQLite (opsional) |
 
 ## Lain-lain
 
-- Data tersimpan di `data/bot.sqlite`; folder `data/` dan `.env` tidak ikut git.
+- Data tersimpan di `data/bot.sqlite` dengan migrasi otomatis untuk kolom baru.
 - Jalankan tes: `npm test`.
-- Ini murni uang bohongan: tidak ada deposit, penarikan, atau uang asli.
+- Ini murni koin bohongan: tidak ada deposit, penarikan, atau uang asli.
 - Kalau ada error di log, token bot disensor otomatis.

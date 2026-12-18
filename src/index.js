@@ -5,9 +5,25 @@ import { attachHandlers } from './bot.js';
 
 const USER_COMMANDS = [
   { command: 'start', description: 'Mulai dan lihat saldo' },
-  { command: 'saldo', description: 'Cek saldo koin' },
-  { command: 'taruhan', description: 'Lihat atau atur taruhan' },
-  { command: 'top', description: 'Peringkat saldo' },
+  { command: 'help', description: 'Panduan main, taruhan, dan hutang' },
+  { command: 'game', description: 'Daftar game dan batas taruhan' },
+  { command: 'reward', description: 'Daftar hadiah dan pengali tiap game' },
+  { command: 'saldo', description: 'Cek saldo, hutang, dan taruhan' },
+  { command: 'taruhan', description: 'Lihat atau atur taruhan per game' },
+  { command: 'topup', description: 'Top-up koin (hutang ke bandar)' },
+  { command: 'bayar', description: 'Bayar atau lunasi hutang ke bandar' },
+  { command: 'hutang', description: 'Cek total hutang ke bandar' },
+  { command: 'bandar', description: 'Daftar penghutang terbesar ke bandar' },
+  { command: 'winner', description: 'Papan juara saldo & paling banyak menang' },
+  { command: 'loser', description: 'Papan rungkad hutang & paling banyak kalah' },
+  { command: 'top', description: 'Peringkat saldo tertinggi' },
+  { command: 'topics', description: 'Cek mapping topic di grup forum' },
+  { command: 'play_slot', description: 'Main 🎰 Slot' },
+  { command: 'play_bowling', description: 'Main 🎳 Bowling' },
+  { command: 'play_dart', description: 'Main 🎯 Dart' },
+  { command: 'play_bola', description: 'Main ⚽ Sepak Bola' },
+  { command: 'play_basket', description: 'Main 🏀 Basket' },
+  { command: 'play_dadu', description: 'Main 🎲 Dadu' },
   { command: 'id', description: 'Lihat ID Telegram kamu dan chat ini' },
 ];
 
