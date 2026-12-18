@@ -87,6 +87,8 @@ export function resolveSpin({ balance, bet, diceValue, payoutTable = PAYOUT_TABL
   };
 }
 
-export function isValidBet(amount, { minBet, maxBet }) {
-  return Number.isSafeInteger(amount) && amount >= minBet && amount <= maxBet;
+export function isValidBet(amount, { minBet, maxBet = null }) {
+  if (!Number.isSafeInteger(amount) || amount < minBet) return false;
+  if (maxBet === null || maxBet === undefined || maxBet === Infinity) return true;
+  return amount <= maxBet;
 }

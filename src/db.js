@@ -3,6 +3,19 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { getOutcome, calculatePayout } from './game.js';
 
+export const DEBT_INTEREST_RATE_PERCENT = 2;
+export const DEBT_REPAY_FEE_PERCENT = 12;
+export const DEBT_INTEREST_CHECK_MS = 60_000;
+const HOUR_MS = 60 * 60 * 1000;
+
+function repayFeeFor(principal) {
+  return Math.ceil((principal * DEBT_REPAY_FEE_PERCENT) / 100);
+}
+
+function repayTotalFor(principal) {
+  return principal + repayFeeFor(principal);
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   user_id INTEGER PRIMARY KEY,
@@ -11,6 +24,7 @@ CREATE TABLE IF NOT EXISTS users (
   balance INTEGER NOT NULL CHECK (balance >= 0),
   bet INTEGER NOT NULL CHECK (bet > 0),
   debt INTEGER NOT NULL DEFAULT 0 CHECK (debt >= 0),
+  debt_interest_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -82,6 +96,11 @@ function migrateSchema(db) {
   if (!userColumns.has('debt')) {
     db.exec('ALTER TABLE users ADD COLUMN debt INTEGER NOT NULL DEFAULT 0 CHECK (debt >= 0)');
   }
+  if (!userColumns.has('debt_interest_at')) {
+    db.exec('ALTER TABLE users ADD COLUMN debt_interest_at TEXT');
+    // Hutang yang sudah ada mulai dihitung bunga sejak migrasi ini.
+    db.prepare('UPDATE users SET debt_interest_at = ? WHERE debt > 0').run(nowIso());
+  }
   db.exec('CREATE INDEX IF NOT EXISTS idx_users_debt ON users(debt DESC)');
 
   const spinColumns = new Set(
@@ -114,6 +133,7 @@ function toUser(row) {
     balance: row.balance,
     bet: row.bet,
     debt: row.debt ?? 0,
+    debtInterestAt: row.debt_interest_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -223,9 +243,16 @@ function createStore(db) {
     updateBalance: db.prepare(
       'UPDATE users SET balance = ?, updated_at = ? WHERE user_id = ?',
     ),
-    updateBalanceAndDebt: db.prepare(
-      'UPDATE users SET balance = ?, debt = ?, updated_at = ? WHERE user_id = ?',
+    updateBalanceDebtInterest: db.prepare(
+      'UPDATE users SET balance = ?, debt = ?, debt_interest_at = ?, updated_at = ? WHERE user_id = ?',
     ),
+    updateDebtAndInterest: db.prepare(
+      'UPDATE users SET debt = ?, debt_interest_at = ?, updated_at = ? WHERE user_id = ?',
+    ),
+    updateDebtInterestAt: db.prepare(
+      'UPDATE users SET debt_interest_at = ?, updated_at = ? WHERE user_id = ?',
+    ),
+    selectDebtors: db.prepare('SELECT * FROM users WHERE debt > 0'),
     selectGameBet: db.prepare('SELECT bet FROM user_bets WHERE user_id = ? AND game = ?'),
     selectAllGameBets: db.prepare('SELECT game, bet FROM user_bets WHERE user_id = ?'),
     upsertGameBet: db.prepare(`
@@ -610,7 +637,9 @@ function createStore(db) {
       }
 
       const now = nowIso();
-      stmts.updateBalanceAndDebt.run(nextBalance, nextDebt, now, userId);
+      const nextInterestAt =
+        (row.debt ?? 0) === 0 || !row.debt_interest_at ? now : row.debt_interest_at;
+      stmts.updateBalanceDebtInterest.run(nextBalance, nextDebt, nextInterestAt, now, userId);
       addLedger(userId, amount, 'topup_hutang', 'bandar', now);
 
       return {
@@ -625,6 +654,8 @@ function createStore(db) {
 
   /**
    * User membayar atau mencicil hutang ke bandar menggunakan saldo yang dimiliki.
+   * Setiap pembayaran dikenakan bunga 12% dari pokok yang dibayar (dibulatkan
+   * ke atas), jadi saldo yang dipotong = pokok + bunga.
    */
   function repayDebt({ userId, amount = null, payAll = false }) {
     assertUserId(userId);
@@ -641,44 +672,67 @@ function createStore(db) {
         return { status: 'no_debt', user: toUser(row) };
       }
 
-      if (row.balance === 0) {
+      const insufficient = (requestedPrincipal) => {
+        const fee = repayFeeFor(requestedPrincipal);
         return {
           status: 'insufficient',
           user: toUser(row),
-          balance: 0,
+          balance: row.balance,
           debt: currentDebt,
-          requested: payAll ? currentDebt : amount,
+          requested: requestedPrincipal,
+          fee,
+          requiredCost: requestedPrincipal + fee,
+          minCost: repayTotalFor(1),
         };
-      }
+      };
 
-      let paid;
+      let principal;
       if (payAll) {
-        paid = Math.min(row.balance, currentDebt);
-      } else {
-        const effectiveTarget = Math.min(amount, currentDebt);
-        if (row.balance < effectiveTarget) {
-          return {
-            status: 'insufficient',
-            user: toUser(row),
-            balance: row.balance,
-            debt: currentDebt,
-            requested: effectiveTarget,
-          };
+        if (row.balance >= repayTotalFor(currentDebt)) {
+          principal = currentDebt;
+        } else {
+          principal = Math.min(
+            currentDebt,
+            Math.floor((row.balance * 100) / (100 + DEBT_REPAY_FEE_PERCENT)),
+          );
+          while (principal > 0 && repayTotalFor(principal) > row.balance) {
+            principal -= 1;
+          }
+          while (
+            principal < currentDebt &&
+            repayTotalFor(principal + 1) <= row.balance
+          ) {
+            principal += 1;
+          }
+          if (principal <= 0) return insufficient(1);
         }
-        paid = effectiveTarget;
+      } else {
+        principal = Math.min(amount, currentDebt);
+        if (row.balance < repayTotalFor(principal)) {
+          return insufficient(principal);
+        }
       }
 
-      const nextBalance = row.balance - paid;
-      const nextDebt = currentDebt - paid;
+      const fee = repayFeeFor(principal);
+      const totalCost = principal + fee;
+      const nextBalance = row.balance - totalCost;
+      const nextDebt = currentDebt - principal;
       const now = nowIso();
-      stmts.updateBalanceAndDebt.run(nextBalance, nextDebt, now, userId);
-      addLedger(userId, -paid, 'bayar_hutang', 'bandar', now);
+      const nextInterestAt =
+        nextDebt === 0 ? null : (row.debt_interest_at ?? now);
+      stmts.updateBalanceDebtInterest.run(nextBalance, nextDebt, nextInterestAt, now, userId);
+      addLedger(userId, -principal, 'bayar_hutang', 'bandar', now);
+      if (fee > 0) {
+        addLedger(userId, -fee, 'bunga_bayar_hutang', 'bandar', now);
+      }
 
       const updatedUser = toUser(stmts.selectUser.get(userId));
       return {
         status: 'ok',
         user: updatedUser,
-        paid,
+        paid: principal,
+        fee,
+        totalCost,
         previousBalance: row.balance,
         previousDebt: currentDebt,
         remainingDebt: nextDebt,
@@ -840,6 +894,76 @@ function createStore(db) {
     return stmts.topUsers.all(limit).map(toUser);
   }
 
+  /**
+   * Bunga hutang 2% per jam, berbunga majemuk per jam dan dibulatkan ke atas
+   * per jam (minimal 1 koin). Keterlambatan proses (misal bot sempat mati)
+   * dikejar dari waktu bunga terakhir, bukan dihitung ulang dari sekarang.
+   */
+  function applyDebtInterest({ now = Date.now() } = {}) {
+    const nowMs = typeof now === 'number' ? now : new Date(now).getTime();
+    if (!Number.isFinite(nowMs)) throw new Error('Waktu bunga tidak valid');
+    const nowText = new Date(nowMs).toISOString();
+    const maxDebt = 9_000_000_000_000_000;
+
+    return transaction(() => {
+      let usersUpdated = 0;
+      let totalInterest = 0;
+      const details = [];
+
+      for (const row of stmts.selectDebtors.all()) {
+        const currentDebt = row.debt ?? 0;
+        if (currentDebt <= 0) continue;
+
+        if (!row.debt_interest_at) {
+          stmts.updateDebtInterestAt.run(nowText, nowText, row.user_id);
+          continue;
+        }
+
+        const lastMs = Date.parse(row.debt_interest_at);
+        if (!Number.isFinite(lastMs) || nowMs <= lastMs) continue;
+
+        const hours = Math.floor((nowMs - lastMs) / HOUR_MS);
+        if (hours <= 0) continue;
+
+        let newDebt = currentDebt;
+        for (let hour = 0; hour < hours; hour += 1) {
+          if (newDebt >= maxDebt) {
+            newDebt = maxDebt;
+            break;
+          }
+          const interestThisHour = Math.ceil(
+            (newDebt * DEBT_INTEREST_RATE_PERCENT) / 100,
+          );
+          if (
+            !Number.isSafeInteger(interestThisHour) ||
+            !Number.isSafeInteger(newDebt + interestThisHour)
+          ) {
+            newDebt = maxDebt;
+            break;
+          }
+          newDebt += interestThisHour;
+        }
+
+        const interest = newDebt - currentDebt;
+        if (interest <= 0) continue;
+
+        const nextInterestAt = new Date(lastMs + hours * HOUR_MS).toISOString();
+        stmts.updateDebtAndInterest.run(newDebt, nextInterestAt, nowText, row.user_id);
+        usersUpdated += 1;
+        totalInterest += interest;
+        details.push({
+          userId: row.user_id,
+          hours,
+          previousDebt: currentDebt,
+          interest,
+          newDebt,
+        });
+      }
+
+      return { usersUpdated, totalInterest, details };
+    });
+  }
+
   function getTopDebtors(limit = 10) {
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
       throw new Error('Limit tidak valid');
@@ -940,6 +1064,7 @@ function createStore(db) {
     settleSpin,
     topUpDebt,
     repayDebt,
+    applyDebtInterest,
     setBalance,
     addBalance,
     getTopUsers,

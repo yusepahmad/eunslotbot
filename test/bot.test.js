@@ -266,7 +266,7 @@ test('command /help, /game, /reward, dan /taruhan per game', async () => {
 
     // Taruhan 50 hanya cocok untuk slot, bowling, dart (bola/basket/dadu min 100)
     await app.sendText('/taruhan 50');
-    assert.match(app.lastText(), /Di luar batas \(tidak diubah\)/);
+    assert.match(app.lastText(), /Di bawah taruhan minimum \(tidak diubah\)/);
     assert.equal(app.store.getGameBet(1, 'slot', 100), 50);
     assert.equal(app.store.getGameBet(1, 'bowling', 200), 50);
     assert.equal(app.store.getGameBet(1, 'bola', 500), 500);
@@ -304,13 +304,16 @@ test('fitur /top-up (hutang bandar), /hutang, /bandar, /bayar, dan /top', async 
     assert.match(app.lastText(), /2\. @budi — 15\.000 koin \(hutang 5\.000\)/);
 
     await app.sendText('/bayar 2000');
-    assert.match(app.lastText(), /Pembayaran hutang diterima: 2\.000 koin/);
+    assert.match(app.lastText(), /Pokok: 2\.000 koin/);
+    assert.match(app.lastText(), /Bunga 12%: 240 koin/);
+    assert.match(app.lastText(), /Total dibayar: 2\.240 koin/);
     assert.match(app.lastText(), /Sisa hutang kamu: 3\.000 koin/);
+    assert.equal(app.store.getUser(1).balance, 12760);
 
     await app.sendText('/bayar all');
-    assert.match(app.lastText(), /Hutang LUNAS! Dibayar 3\.000 koin/);
+    assert.match(app.lastText(), /Hutang LUNAS! Pokok 3\.000 \+ bunga 12% 360 = 3\.360 koin/);
     assert.equal(app.store.getUser(1).debt, 0);
-    assert.equal(app.store.getUser(1).balance, 10000);
+    assert.equal(app.store.getUser(1).balance, 9400);
   } finally {
     app.close();
   }
@@ -528,6 +531,37 @@ test('grup forum: General diam total, game/command dibatasi per topic, log & liv
     assert.match(app.lastText(), /BALL - GACOR/);
     assert.match(app.lastText(), /THE WINNERSS/);
     assert.match(app.lastText(), /LOG - GACORR/);
+  } finally {
+    app.close();
+  }
+});
+
+test('taruhan tanpa batas maksimal: hanya minimum dan saldo yang membatasi', async () => {
+  const app = setup();
+  try {
+    await app.sendText('/start');
+
+    // 50.000 jauh di atas batas lama 5.000, tetap boleh diset.
+    await app.sendText('/taruhan slot 50000');
+    assert.match(app.lastText(), /Taruhan 🎰 Slot diset ke 50\.000 koin/);
+    assert.equal(app.store.getGameBet(1, 'slot', 100), 50000);
+
+    // Saldo cukup: spin dengan taruhan 50.000 berhasil.
+    app.store.setBalance({ target: { userId: 1 }, amount: 200000, adminId: 999, defaultBet: 100 });
+    await app.sendSlot(64);
+    assert.match(app.lastText(), /7️⃣7️⃣7️⃣ — menang! \+1\.450\.000 koin/);
+    assert.equal(app.store.getUser(1).balance, 1650000);
+
+    // 60.000 di atas semua minimum -> berlaku untuk semua game.
+    await app.sendText('/taruhan 60000');
+    assert.match(app.lastText(), /untuk semua game/);
+    assert.equal(app.store.getGameBet(1, 'bola', 500), 60000);
+
+    await app.sendText('/taruhan 5');
+    assert.match(app.lastText(), /terlalu kecil/);
+
+    await app.sendText('/taruhan slot 5');
+    assert.match(app.lastText(), /minimal 10 koin \(tanpa batas maksimal/);
   } finally {
     app.close();
   }

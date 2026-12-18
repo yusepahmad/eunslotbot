@@ -303,21 +303,25 @@ test('top-up hutang ke bandar, bayar cicilan, bayar all, dan ringkasan bandar', 
       ],
     );
 
-    // Cicil sebagian
+    // Cicil sebagian: pokok 2.000 + bunga bayar 12% (240) = 2.240
     const partial = store.repayDebt({ userId: 1, amount: 2000 });
     assert.equal(partial.status, 'ok');
     assert.equal(partial.paid, 2000);
+    assert.equal(partial.fee, 240);
+    assert.equal(partial.totalCost, 2240);
     assert.equal(partial.remainingDebt, 3000);
     assert.equal(partial.fullyPaid, false);
-    assert.equal(partial.user.balance, 4000);
+    assert.equal(partial.user.balance, 3760);
 
-    // Bayar melebihi sisa hutang -> otomatis dibatasi sebesar sisa hutang
+    // Bayar melebihi sisa hutang -> pokok dibatasi 3.000 + bunga 12% (360)
     const lunas = store.repayDebt({ userId: 1, amount: 10000 });
     assert.equal(lunas.status, 'ok');
     assert.equal(lunas.paid, 3000);
+    assert.equal(lunas.fee, 360);
+    assert.equal(lunas.totalCost, 3360);
     assert.equal(lunas.remainingDebt, 0);
     assert.equal(lunas.fullyPaid, true);
-    assert.equal(lunas.user.balance, 1000);
+    assert.equal(lunas.user.balance, 400);
 
     // Bayar lagi saat sudah lunas
     const noDebt = store.repayDebt({ userId: 1, payAll: true });

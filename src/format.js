@@ -22,6 +22,14 @@ export function formatMultiplier(value) {
   return `${number}x`;
 }
 
+export function formatBetLimit(game) {
+  const min = `minimal ${formatCoins(game.minBet)} koin`;
+  if (game.maxBet === null || game.maxBet === undefined || !Number.isFinite(game.maxBet)) {
+    return `${min} (tanpa batas maksimal)`;
+  }
+  return `${formatCoins(game.minBet)}–${formatCoins(game.maxBet)} koin`;
+}
+
 export function displayName(user) {
   if (user.username) return `@${user.username}`;
   const name = String(user.firstName ?? '').trim();
@@ -72,7 +80,7 @@ export function formatGamesInfo(games, userBets = null) {
 
     lines.push(
       `${game.emoji} ${game.name} — /${game.command}`,
-      `  ${betLine} | Batas: ${formatCoins(game.minBet)}–${formatCoins(game.maxBet)}`,
+      `  ${betLine} | Batas: ${formatBetLimit(game)}`,
     );
   }
 
@@ -94,7 +102,7 @@ export function formatRewardsInfo(games, selectedGame = null) {
     const lines = [
       `Hadiah ${selectedGame.emoji} ${selectedGame.name}`,
       `Command: /${selectedGame.command} | Peluang tidak kalah: ${entries.length}/${selectedGame.maxDiceValue} (${winChance}%)`,
-      `Taruhan default: ${formatCoins(selectedGame.defaultBet)} koin (batas ${formatCoins(selectedGame.minBet)}–${formatCoins(selectedGame.maxBet)})`,
+      `Taruhan default: ${formatCoins(selectedGame.defaultBet)} koin (batas ${formatBetLimit(selectedGame)})`,
       '',
       'Pengali (sudah termasuk modal):',
     ];
@@ -134,7 +142,7 @@ export function formatBetsList(games, userBets) {
     const tag = entry.isCustom ? '' : ' (default)';
     lines.push(
       `• ${game.emoji} ${game.name}: ${formatCoins(entry.bet)} koin${tag} ` +
-        `(batas ${formatCoins(game.minBet)}–${formatCoins(game.maxBet)})`,
+        `(batas ${formatBetLimit(game)})`,
     );
   }
 
@@ -185,6 +193,8 @@ export function formatDebtInfo(user, summary) {
       'Cara bayar hutang:',
       '• /bayar 5000 — cicil sebagian',
       '• /bayar all — bayar semaksimal mungkin / lunas',
+      '• Bunga hutang: 2% per jam dari sisa hutang (dihitung per jam).',
+      '• Bunga bayar hutang: 12% dari pokok yang dibayar (ditambahkan saat /bayar).',
     );
   }
 
@@ -230,6 +240,7 @@ export function formatHelp(config) {
     '• Atau pakai command sticker: /play_slot, /play_bowling, /play_dart, /play_bola, /play_basket, /play_dadu',
     '• Langsung main tanpa atur taruhan = otomatis pakai taruhan default game tersebut.',
     '• Mau taruhan khusus 1 ronde? Tambah angka, contoh: /play_bola 1000',
+    '• Tidak ada batas maksimal taruhan; selama saldo cukup. Taruhan minimum tiap game tetap berlaku.',
     '',
     '2. Cara Atur Taruhan (Nge-bet):',
     '• /taruhan — lihat taruhan aktif & batas tiap game',
@@ -238,9 +249,10 @@ export function formatHelp(config) {
     '',
     '3. Top-Up & Hutang ke Bandar:',
     `• /topup <jumlah> (atau /top-up <jumlah>) — pinjam koin ke bandar (${formatCoins(config.minTopup)}–${formatCoins(config.maxTopup)} per transaksi, menambah saldo & hutang)`,
-    '• /bayar <jumlah> atau /bayar all — bayar / lunasi hutang pakai saldo',
+    '• /bayar <jumlah> atau /bayar all — bayar / lunasi hutang pakai saldo (kena bunga 12% dari pokok yang dibayar)',
     '• /hutang — cek total hutang & posisi bersih kamu',
     '• /bandar — lihat daftar penghutang terbesar ke bandar',
+    '• Hutang kena bunga 2% per jam dari sisa hutang (dihitung per jam).',
     '',
     '4. Info & Peringkat:',
     '• /game — daftar semua game & taruhan default',
@@ -359,8 +371,12 @@ export function formatActivityLogRepay(user, result) {
   const status = result.fullyPaid
     ? 'LUNAS 🎉'
     : `sisa hutang ${formatCoins(result.remainingDebt)}`;
+  const cost =
+    result.fee !== undefined
+      ? `pokok ${formatCoins(result.paid)} + bunga 12% ${formatCoins(result.fee)} = ${formatCoins(result.totalCost)}`
+      : `${formatCoins(result.paid)}`;
   return (
-    `💸 ${displayName(user)} BAYAR HUTANG ${formatCoins(result.paid)} koin (${status})\n` +
+    `💸 ${displayName(user)} BAYAR HUTANG ${cost} koin (${status})\n` +
     `Saldo: ${formatCoins(result.user.balance)}`
   );
 }

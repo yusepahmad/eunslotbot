@@ -11,7 +11,8 @@ export const PAYOUT_TABLE = Object.freeze({
 
 /**
  * Definisi 6 game emoji animasi resmi Telegram.
- * Makin mudah menang -> pengali hadiah lebih kecil, dan batas/default taruhan berbeda.
+ * Makin mudah menang -> pengali hadiah lebih kecil, dan default/minimal taruhan berbeda.
+ * Taruhan tidak punya batas maksimal; besar taruhan dibatasi saldo pemain.
  */
 export const DEFAULT_GAMES = Object.freeze([
   Object.freeze({
@@ -23,7 +24,7 @@ export const DEFAULT_GAMES = Object.freeze([
     maxDiceValue: 64,
     defaultBet: 100,
     minBet: 10,
-    maxBet: 5000,
+    maxBet: null,
     jackpotValues: Object.freeze([64, 1]),
     payoutTable: PAYOUT_TABLE,
   }),
@@ -36,7 +37,7 @@ export const DEFAULT_GAMES = Object.freeze([
     maxDiceValue: 6,
     defaultBet: 200,
     minBet: 50,
-    maxBet: 10000,
+    maxBet: null,
     jackpotValues: Object.freeze([6]),
     payoutTable: Object.freeze({
       6: Object.freeze({ multiplier: 3.5, label: '🎳 STRIKE!' }),
@@ -52,7 +53,7 @@ export const DEFAULT_GAMES = Object.freeze([
     maxDiceValue: 6,
     defaultBet: 200,
     minBet: 50,
-    maxBet: 10000,
+    maxBet: null,
     jackpotValues: Object.freeze([6]),
     payoutTable: Object.freeze({
       6: Object.freeze({ multiplier: 3.5, label: '🎯 BULLSEYE!' }),
@@ -68,7 +69,7 @@ export const DEFAULT_GAMES = Object.freeze([
     maxDiceValue: 5,
     defaultBet: 500,
     minBet: 100,
-    maxBet: 20000,
+    maxBet: null,
     jackpotValues: Object.freeze([5]),
     payoutTable: Object.freeze({
       5: Object.freeze({ multiplier: 2.2, label: '⚽ GOL POJOK!' }),
@@ -84,7 +85,7 @@ export const DEFAULT_GAMES = Object.freeze([
     maxDiceValue: 5,
     defaultBet: 500,
     minBet: 100,
-    maxBet: 20000,
+    maxBet: null,
     jackpotValues: Object.freeze([5]),
     payoutTable: Object.freeze({
       5: Object.freeze({ multiplier: 2.2, label: '🏀 SWISH!' }),
@@ -100,7 +101,7 @@ export const DEFAULT_GAMES = Object.freeze([
     maxDiceValue: 6,
     defaultBet: 500,
     minBet: 100,
-    maxBet: 20000,
+    maxBet: null,
     jackpotValues: Object.freeze([6]),
     payoutTable: Object.freeze({
       6: Object.freeze({ multiplier: 2.5, label: '🎲 Mata 6' }),
@@ -181,14 +182,14 @@ export function inferTopicRole(topicName) {
   return null;
 }
 
-export function buildGamesCatalog({ slotDefaultBet, slotMinBet, slotMaxBet } = {}) {
+export function buildGamesCatalog({ slotDefaultBet, slotMinBet } = {}) {
   const list = DEFAULT_GAMES.map((game) => {
     if (game.key !== 'slot') return game;
     return Object.freeze({
       ...game,
       defaultBet: slotDefaultBet ?? game.defaultBet,
       minBet: slotMinBet ?? game.minBet,
-      maxBet: slotMaxBet ?? game.maxBet,
+      maxBet: null,
     });
   });
 
@@ -252,14 +253,32 @@ function readIdSet(env, key, { allowNegative = false } = {}) {
   return ids;
 }
 
+/**
+ * Token bot khusus per game. Kalau kosong, game tersebut tetap ditangani
+ * bot utama (KEY_BOT).
+ */
+export const GAME_BOT_TOKEN_ENV = Object.freeze({
+  slot: 'SLOT_BOT_TOKEN',
+  bowling: 'BOWLING_BOT_TOKEN',
+  dart: 'DART_BOT_TOKEN',
+  bola: 'BOLA_BOT_TOKEN',
+  basket: 'BASKET_BOT_TOKEN',
+  dadu: 'DADU_BOT_TOKEN',
+});
+
 export function loadConfig(env = process.env) {
   const token = String(env.KEY_BOT ?? '').trim();
   if (!token) {
     throw new Error('KEY_BOT belum diisi di file .env');
   }
 
+  const gameBotTokens = {};
+  for (const [gameKey, envKey] of Object.entries(GAME_BOT_TOKEN_ENV)) {
+    const gameToken = String(env[envKey] ?? '').trim();
+    if (gameToken) gameBotTokens[gameKey] = gameToken;
+  }
+
   const minBet = readInt(env, 'MIN_BET', 10, { min: 1 });
-  const maxBet = readInt(env, 'MAX_BET', 5000, { min: 1 });
   const defaultBet = readInt(env, 'DEFAULT_BET', 100, { min: 1 });
   const defaultBalance = readInt(env, 'DEFAULT_BALANCE', 10000, { min: 0 });
   const minTopup = readInt(env, 'MIN_TOPUP', 100, { min: 1 });
@@ -271,11 +290,8 @@ export function loadConfig(env = process.env) {
       ? 'jackpot'
       : 'wins';
 
-  if (maxBet < minBet) {
-    throw new Error('MAX_BET tidak boleh lebih kecil dari MIN_BET');
-  }
-  if (defaultBet < minBet || defaultBet > maxBet) {
-    throw new Error('DEFAULT_BET harus di antara MIN_BET dan MAX_BET');
+  if (defaultBet < minBet) {
+    throw new Error('DEFAULT_BET tidak boleh lebih kecil dari MIN_BET');
   }
   if (maxTopup < minTopup) {
     throw new Error('MAX_TOPUP tidak boleh lebih kecil dari MIN_TOPUP');
@@ -284,7 +300,6 @@ export function loadConfig(env = process.env) {
   const games = buildGamesCatalog({
     slotDefaultBet: defaultBet,
     slotMinBet: minBet,
-    slotMaxBet: maxBet,
   });
 
   return Object.freeze({
@@ -294,7 +309,6 @@ export function loadConfig(env = process.env) {
     defaultBalance,
     defaultBet,
     minBet,
-    maxBet,
     minTopup,
     maxTopup,
     replyDelayMs,
@@ -302,6 +316,7 @@ export function loadConfig(env = process.env) {
     generalAnnounceMode,
     payoutTable: PAYOUT_TABLE,
     games,
+    gameBotTokens,
     dbPath: String(env.DB_PATH ?? '').trim() || 'data/bot.sqlite',
   });
 }

@@ -140,6 +140,11 @@ test('isValidBet memeriksa batas taruhan', () => {
   assert.equal(isValidBet(9, limits), false);
   assert.equal(isValidBet(5001, limits), false);
   assert.equal(isValidBet(10.5, limits), false);
+
+  const unlimited = { minBet: 10, maxBet: null };
+  assert.equal(isValidBet(10, unlimited), true);
+  assert.equal(isValidBet(10_000_000_000, unlimited), true);
+  assert.equal(isValidBet(9, unlimited), false);
 });
 
 test('inferTopicRole mengenali seluruh nama topic grup forum', () => {

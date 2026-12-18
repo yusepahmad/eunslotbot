@@ -8,6 +8,7 @@ import {
 import { parseCoinAmount, isValidBet } from './game.js';
 import {
   formatCoins,
+  formatBetLimit,
   displayName,
   formatSpinReply,
   formatGamesInfo,
@@ -105,19 +106,35 @@ function profileFromUser(user) {
   };
 }
 
-function parseCommand(text, botUsername) {
+function parseCommand(text, allowedUsernames) {
   const trimmed = text.trim();
   if (!trimmed.startsWith('/')) return null;
 
   const parts = trimmed.split(/\s+/);
   const [rawName, mention] = parts[0].slice(1).split('@');
   if (!rawName) return null;
-  if (mention && mention.toLowerCase() !== botUsername) return null;
+  if (mention && !allowedUsernames.has(mention.toLowerCase())) return null;
 
   return {
     name: rawName.toLowerCase().replaceAll('-', '_'),
     args: parts.slice(1),
   };
+}
+
+/**
+ * Mengembalikan game kalau command adalah aksi main game:
+ * /play_<game> [taruhan] atau /play <game> [taruhan].
+ * /play tanpa argumen hanya info daftar game (bukan aksi main).
+ */
+function resolveGameAction(name, args, games) {
+  if (name === 'play') {
+    if (args.length === 0) return null;
+    return findGame(games, args[0]);
+  }
+  if (name.startsWith('play_')) {
+    return findGame(games, name);
+  }
+  return null;
 }
 
 function isAllowedChat(message, config) {
@@ -219,14 +236,29 @@ function pruneThrottleMap(map, ttlMs, now) {
   }
 }
 
-export function attachHandlers(bot, { config, store, botUsername }) {
+export function attachHandlers(
+  bot,
+  {
+    config,
+    store,
+    botUsername,
+    role = 'main',
+    familyUsernames = null,
+    gameBotUsernames = {},
+    dedicatedGameKeys = new Set(),
+  },
+) {
   const botName = botUsername.toLowerCase();
+  const isMain = role === 'main';
+  const dedicatedGames = new Set(dedicatedGameKeys ?? []);
+  const allowedMentions = new Set(
+    [...(familyUsernames ?? []), botName].map((name) => String(name).toLowerCase()),
+  );
   const games =
     config.games ??
     buildGamesCatalog({
       slotDefaultBet: config.defaultBet,
       slotMinBet: config.minBet,
-      slotMaxBet: config.maxBet,
     });
   const minTopup = config.minTopup ?? 100;
   const maxTopup = config.maxTopup ?? 1_000_000;
@@ -287,6 +319,33 @@ export function attachHandlers(bot, { config, store, botUsername }) {
 
   function roleNamesHint() {
     return [...Object.keys(TOPIC_ROLES), 'off'].join(', ');
+  }
+
+  function ownsGame(gameKey) {
+    return isMain ? !dedicatedGames.has(gameKey) : role === gameKey;
+  }
+
+  function gameBotNote() {
+    const entries = games.list
+      .filter((game) => gameBotUsernames[game.key])
+      .map((game) => `${game.emoji} ${game.name}: @${gameBotUsernames[game.key]}`);
+    if (entries.length === 0) return '';
+    return (
+      '\n\nBot khusus game:\n' +
+      entries.join('\n') +
+      '\nDi private chat, main tiap game lewat botnya masing-masing.'
+    );
+  }
+
+  async function notifyWrongGameBot(ctx, message, game) {
+    const target = gameBotUsernames[game.key];
+    const ownGame = !isMain ? games.byKey.get(role) : null;
+    const prefix = ownGame ? `Bot ini khusus ${ownGame.emoji} ${ownGame.name}. ` : '';
+    const text = target
+      ? `${prefix}Main ${game.emoji} ${game.name} lewat @${target}. ` +
+        `Chat bot itu untuk main ${game.name}.`
+      : `${prefix}Main ${game.emoji} ${game.name} belum aktif di bot ini.`;
+    await replyTo(ctx, message, text);
   }
 
   function topicDisplayLabel(chatId, roleKey, fallback) {
@@ -572,11 +631,17 @@ export function attachHandlers(bot, { config, store, botUsername }) {
     const isForum = isForumChat(message);
     if (!isForum) return;
 
-    await Promise.all([
+    const tasks = [
       sendActivityLog(chatId, formatActivityLogSpin(userProfile, result, game)),
       announceWinInGeneral(chatId, isForum, userProfile, result, game),
-      scheduleBoardsSync(chatId),
-    ]);
+    ];
+    // Hanya bot utama yang memiliki pesan board winner/loser dan boleh
+    // mengeditnya. Bot game memberi tahu bot utama lewat pesan spin yang
+    // ikut terlihat di grup (lihat handler pesan di bawah).
+    if (isMain) {
+      tasks.push(scheduleBoardsSync(chatId));
+    }
+    await Promise.all(tasks);
   }
 
   async function handleDice(ctx, message, topic) {
@@ -637,8 +702,8 @@ export function attachHandlers(bot, { config, store, botUsername }) {
         await replyTo(
           ctx,
           message,
-          `Taruhan ${game.emoji} ${game.name} harus angka bulat antara ` +
-            `${formatCoins(game.minBet)} dan ${formatCoins(game.maxBet)} koin.`,
+          `Taruhan ${game.emoji} ${game.name} minimal ${formatCoins(game.minBet)} koin ` +
+            '(tanpa batas maksimal, asal saldo cukup).',
         );
         return;
       }
@@ -728,7 +793,7 @@ export function attachHandlers(bot, { config, store, botUsername }) {
           ctx,
           message,
           `Taruhan ${maybeGame.emoji} ${maybeGame.name}: ${formatCoins(currentBet)} koin\n` +
-            `Batas: ${formatCoins(maybeGame.minBet)}–${formatCoins(maybeGame.maxBet)} koin ` +
+            `Batas: ${formatBetLimit(maybeGame)} ` +
             `(default ${formatCoins(maybeGame.defaultBet)}).\n` +
             `Ubah dengan: /taruhan ${maybeGame.key} ${formatCoins(maybeGame.defaultBet)}`,
         );
@@ -749,13 +814,13 @@ export function attachHandlers(bot, { config, store, botUsername }) {
       const matching = games.list.filter((g) => isValidBet(amount, g));
       if (matching.length === 0) {
         const lowestMin = Math.min(...games.list.map((g) => g.minBet));
-        const highestMax = Math.max(...games.list.map((g) => g.maxBet));
         await replyTo(
           ctx,
           message,
-          `Taruhan ${formatCoins(amount)} koin tidak masuk batas game mana pun ` +
-            `(${formatCoins(lowestMin)}–${formatCoins(highestMax)} koin).\n` +
-            'Cek batas tiap game dengan /taruhan.',
+          `Taruhan ${formatCoins(amount)} koin terlalu kecil. ` +
+            `Taruhan minimum terkecil adalah ${formatCoins(lowestMin)} koin ` +
+            '(tidak ada batas maksimal).\n' +
+            'Cek taruhan minimum tiap game dengan /taruhan.',
         );
         return;
       }
@@ -773,7 +838,7 @@ export function attachHandlers(bot, { config, store, botUsername }) {
         text =
           `Taruhan diset ke ${formatCoins(amount)} koin untuk: ` +
           `${matching.map((g) => `${g.emoji} ${g.name}`).join(', ')}.\n` +
-          `Di luar batas (tidak diubah): ${skipped.map((g) => `${g.emoji} ${g.name}`).join(', ')}.`;
+          `Di bawah taruhan minimum (tidak diubah): ${skipped.map((g) => `${g.emoji} ${g.name}`).join(', ')}.`;
       }
 
       if (amount > updatedUser.balance) {
@@ -801,8 +866,8 @@ export function attachHandlers(bot, { config, store, botUsername }) {
         await replyTo(
           ctx,
           message,
-          `Taruhan ${game.emoji} ${game.name} harus angka bulat antara ` +
-            `${formatCoins(game.minBet)} dan ${formatCoins(game.maxBet)} koin.`,
+          `Taruhan ${game.emoji} ${game.name} minimal ${formatCoins(game.minBet)} koin ` +
+            '(tanpa batas maksimal, asal saldo cukup).',
         );
         return;
       }
@@ -875,7 +940,8 @@ export function attachHandlers(bot, { config, store, botUsername }) {
         message,
         `Total hutang kamu ke bandar: ${formatCoins(user.debt)} koin ` +
           `(saldo: ${formatCoins(user.balance)} koin).\n` +
-          'Format: /bayar <jumlah> atau /bayar all',
+          'Format: /bayar <jumlah> atau /bayar all\n' +
+          'Setiap pembayaran hutang dikenakan bunga 12% dari pokok yang dibayar.',
       );
       return;
     }
@@ -900,14 +966,17 @@ export function attachHandlers(bot, { config, store, botUsername }) {
     }
 
     if (result.status === 'insufficient') {
-      await replyTo(
-        ctx,
-        message,
-        `Saldo tidak cukup untuk bayar hutang. ` +
-          `Saldo kamu ${formatCoins(result.balance)} koin, ` +
-          `hutang ${formatCoins(result.debt)} koin.\n` +
-          'Gunakan /bayar all untuk membayar sesuai saldo yang tersedia.',
-      );
+      const text = payAll
+        ? `Saldo kamu ${formatCoins(result.balance)} koin belum cukup untuk membayar hutang. ` +
+          `Minimal butuh ${formatCoins(result.minCost)} koin (pokok 1 koin + bunga 12%).\n` +
+          `Hutang kamu: ${formatCoins(result.debt)} koin.`
+        : `Saldo tidak cukup untuk bayar hutang. ` +
+          `Untuk bayar pokok ${formatCoins(result.requested)} + bunga 12% ` +
+          `(${formatCoins(result.fee)} koin) butuh ${formatCoins(result.requiredCost)} koin, ` +
+          `sedangkan saldo kamu ${formatCoins(result.balance)} koin.\n` +
+          `Hutang kamu: ${formatCoins(result.debt)} koin.\n` +
+          'Gunakan /bayar all untuk membayar sesuai saldo yang tersedia.';
+      await replyTo(ctx, message, text);
       return;
     }
 
@@ -915,7 +984,8 @@ export function attachHandlers(bot, { config, store, botUsername }) {
       await replyTo(
         ctx,
         message,
-        `Hutang LUNAS! Dibayar ${formatCoins(result.paid)} koin ke bandar. 🎉\n` +
+        `Hutang LUNAS! Pokok ${formatCoins(result.paid)} + bunga 12% ` +
+          `${formatCoins(result.fee)} = ${formatCoins(result.totalCost)} koin dibayar ke bandar. 🎉\n` +
           `Saldo: ${formatCoins(result.previousBalance)} → ${formatCoins(result.user.balance)} koin\n` +
           'Total hutang kamu: 0 koin',
       );
@@ -923,7 +993,10 @@ export function attachHandlers(bot, { config, store, botUsername }) {
       await replyTo(
         ctx,
         message,
-        `Pembayaran hutang diterima: ${formatCoins(result.paid)} koin.\n` +
+        `Pembayaran hutang diterima.\n` +
+          `Pokok: ${formatCoins(result.paid)} koin\n` +
+          `Bunga 12%: ${formatCoins(result.fee)} koin\n` +
+          `Total dibayar: ${formatCoins(result.totalCost)} koin\n` +
           `Saldo: ${formatCoins(result.previousBalance)} → ${formatCoins(result.user.balance)} koin\n` +
           `Sisa hutang kamu: ${formatCoins(result.remainingDebt)} koin`,
       );
@@ -1113,14 +1186,15 @@ export function attachHandlers(bot, { config, store, botUsername }) {
             '/help — panduan lengkap\n' +
             '/game — daftar game & taruhan\n' +
             '/reward — daftar hadiah tiap game\n' +
-            '/saldo — cek saldo & hutang',
+            '/saldo — cek saldo & hutang' +
+            gameBotNote(),
         );
         return;
       }
 
       case 'help':
       case 'bantuan': {
-        await replyTo(ctx, message, formatHelp(effectiveConfig));
+        await replyTo(ctx, message, formatHelp(effectiveConfig) + gameBotNote());
         return;
       }
 
@@ -1129,7 +1203,7 @@ export function attachHandlers(bot, { config, store, botUsername }) {
       case 'info': {
         const { user } = ensure(message.from);
         const bets = store.getUserBets(user.userId, games.list);
-        await replyTo(ctx, message, formatGamesInfo(games, bets));
+        await replyTo(ctx, message, formatGamesInfo(games, bets) + gameBotNote());
         return;
       }
 
@@ -1323,39 +1397,96 @@ export function attachHandlers(bot, { config, store, botUsername }) {
     if (!message || !message.chat) return;
     if (!isAllowedChat(message, config)) return;
 
-    // Auto-deteksi topic dari service message (forum_topic_created / edited)
-    // maupun pesan biasa di dalam topic forum.
     const isForum = isForumChat(message);
     const threadId = getTopicThreadId(message);
-    const topic = isForum && threadId !== null ? syncTopicFromMessage(message) : null;
+    const isPrivate = message.chat.type === 'private';
 
-    // Jika topic baru dibuat/diedit untuk winner atau loser, langsung siapkan live board.
-    if (
-      isForum &&
-      topic &&
-      (message.forum_topic_created || message.forum_topic_edited) &&
-      (topic.role === 'winner' || topic.role === 'loser')
-    ) {
-      await syncSingleBoard(message.chat.id, topic.role);
+    // Hanya bot utama yang boleh menulis mapping topic dan board board-an
+    // (pesan board milik bot utama, bot lain tidak bisa mengeditnya).
+    let topic = null;
+    if (isForum && threadId !== null) {
+      topic = isMain
+        ? syncTopicFromMessage(message)
+        : store.getTopic(message.chat.id, threadId);
+    }
+
+    if (message.forum_topic_created || message.forum_topic_edited) {
+      if (
+        isMain &&
+        isForum &&
+        topic &&
+        (topic.role === 'winner' || topic.role === 'loser')
+      ) {
+        await syncSingleBoard(message.chat.id, topic.role);
+      }
       return;
     }
 
     if (!message.from || message.from.is_bot) return;
 
-    // Di grup forum, topic #General hanya untuk ngobrol: diam total terhadap command & emoji.
+    // Di grup forum, topic #General hanya untuk ngobrol: diam total.
     if (isForum && threadId === null) {
       return;
     }
 
     if (message.dice) {
-      await handleDice(ctx, message, topic);
+      const game = games.byEmoji.get(message.dice.emoji);
+      if (!game) return;
+
+      if (ownsGame(game.key)) {
+        await handleDice(ctx, message, topic);
+        return;
+      }
+
+      // Bot utama tidak memproses spin game milik bot khusus, tapi tetap
+      // memicu refresh board winner/loser setelah ada aktivitas.
+      if (isMain) {
+        if (
+          isForum &&
+          !message.sender_chat &&
+          !message.via_bot &&
+          !isForwarded(message)
+        ) {
+          await scheduleBoardsSync(message.chat.id);
+        }
+        if (isPrivate) {
+          await notifyWrongGameBot(ctx, message, game);
+        }
+      } else if (isPrivate) {
+        await notifyWrongGameBot(ctx, message, game);
+      }
       return;
     }
 
     if (typeof message.text === 'string' && message.text.startsWith('/')) {
-      const parsed = parseCommand(message.text, botName);
+      const parsed = parseCommand(message.text, allowedMentions);
       if (!parsed) return;
-      await handleCommand(ctx, message, topic, parsed);
+
+      const gameAction = resolveGameAction(parsed.name, parsed.args, games);
+      if (gameAction) {
+        if (ownsGame(gameAction.key)) {
+          await handleCommand(ctx, message, topic, parsed);
+          return;
+        }
+
+        if (isMain) {
+          if (isForum && !message.sender_chat) {
+            await scheduleBoardsSync(message.chat.id);
+          }
+          if (isPrivate) {
+            await notifyWrongGameBot(ctx, message, gameAction);
+          }
+        } else if (isPrivate) {
+          await notifyWrongGameBot(ctx, message, gameAction);
+        }
+        return;
+      }
+
+      // Command umum hanya dijawab bot utama di grup. Di private chat,
+      // bot game juga melayani command umum supaya nyaman dipakai.
+      if (isMain || isPrivate) {
+        await handleCommand(ctx, message, topic, parsed);
+      }
     }
   });
 }

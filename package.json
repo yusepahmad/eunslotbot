@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node --env-file=.env src/index.js",
+    "watchdog": "node --env-file=.env src/watchdog.js",
     "test": "node --test"
   },
   "dependencies": {
