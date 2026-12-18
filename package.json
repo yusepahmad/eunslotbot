@@ -1,0 +1,17 @@
+{
+  "name": "slot-bohongan-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bot Telegram slot dengan uang bohongan (koin) untuk teman-teman",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --env-file=.env src/index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "telegraf": "^4.16.3"
+  }
+}
